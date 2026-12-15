@@ -1,19 +1,21 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams, useNavigate } from 'react-router-dom';
 import { getCourse, getCourseGrades } from '../api';
 import GpaTrendChart from '../components/GpaTrendChart';
 import CourseChartViewer from '../components/CourseChartViewer';
 import CourseDescription from '../components/CourseDescription';
 import ScheduledSections from '../components/ScheduledSections';
 import { aggregateGrades, gradeGpa } from '../utils/gradeStats';
+import { buildSearchPath } from '../utils/terms';
+
+const DEFAULT_TITLE = 'Kingfisher - UIUC Grade Distributions';
 
 const FLAT_CARD_STYLE = {
   padding: '1.5rem',
   border: '1px solid var(--border-color)',
   borderRadius: '0.28571429rem',
   backgroundColor: 'var(--bg-card)',
-  marginBottom: '1.5rem',
-  fontFamily: 'Lato, "Helvetica Neue", Arial, Helvetica, sans-serif'
+  marginBottom: '1.5rem'
 };
 
 const TABLE_STYLES = {
@@ -146,44 +148,60 @@ function Course() {
   const [selectedInstructorId, setSelectedInstructorId] = useState(0);
 
   useEffect(() => {
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
+    setCourse(null);
+    setGrades(null);
+    setInstructors([]);
+    setInstructorFilter('');
+    setSelectedTermId(0);
+    setSelectedInstructorId(0);
+
     Promise.all([
-      getCourse(courseId),
-      getCourseGrades(courseId)
+      getCourse(courseId, { signal: controller.signal }),
+      getCourseGrades(courseId, { signal: controller.signal })
     ])
     .then(([courseData, gradesData]) => {
+      if (controller.signal.aborted) return;
       setCourse(courseData);
       setGrades(gradesData);
       document.title = `${courseData.subject?.code || courseData.subject} ${courseData.number} - Kingfisher`;
-      
-      // Aggregate instructors
+
+      // Aggregate instructors by ID when available
       if (gradesData?.courseOfferings) {
-        const instructorMap = {};
+        const instructorMap = new Map();
         gradesData.courseOfferings.forEach(offering => {
-          if (offering.sections) {
-            offering.sections.forEach(sec => {
-              const name = sec.instructor?.name || 'Unknown Instructor';
-              if (!instructorMap[name]) {
-                instructorMap[name] = { name, distributions: [] };
-              }
-              const g = sec.grades;
-              if (g) instructorMap[name].distributions.push(g);
-            });
-          }
+          (offering.sections || []).forEach(sec => {
+            const name = sec.instructor?.name || 'Unknown Instructor';
+            const id = sec.instructor?.id ?? null;
+            const key = id != null ? `id:${id}` : `name:${name}`;
+            if (!instructorMap.has(key)) {
+              instructorMap.set(key, { key, id, name, distributions: [] });
+            }
+            if (sec.grades) instructorMap.get(key).distributions.push(sec.grades);
+          });
         });
-        const list = Object.values(instructorMap).map(inst => {
+        const list = Array.from(instructorMap.values()).map(inst => {
           const stats = aggregateGrades(inst.distributions);
-          return { name: inst.name, totalStudents: stats.total, gpa: stats.gpa };
+          return { key: inst.key, id: inst.id, name: inst.name, totalStudents: stats.total, gpa: stats.gpa };
         });
         setInstructors(list);
       }
     })
     .catch(err => {
+      if (controller.signal.aborted) return;
       console.error(err);
       setError('The server is currently unreachable. Please ensure the backend API is running.');
     })
-    .finally(() => setLoading(false));
+    .finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+
+    return () => {
+      controller.abort();
+      document.title = DEFAULT_TITLE;
+    };
   }, [courseId]);
 
   // Compute options for chart dropdowns
@@ -243,8 +261,8 @@ function Course() {
   if (loading) {
     return (
       <div className="Course">
-        <div className="ui segment" style={{ padding: '4rem', textAlign: 'center' }}>
-          <div className="ui active centered inline loader large"></div>
+        <div className="card" style={{ padding: '4rem', textAlign: 'center' }}>
+          <div className="loader"></div>
           <p style={{ marginTop: '1rem' }}>Loading Course Data...</p>
         </div>
       </div>
@@ -254,10 +272,10 @@ function Course() {
   if (error) {
     return (
       <div className="Course">
-        <div style={{ padding: '2rem', textAlign: 'center', color: '#721c24', backgroundColor: '#f8d7da', border: '1px solid #f5c6cb', borderRadius: '4px', fontFamily: 'Lato, sans-serif' }}>
+        <div style={{ padding: '2rem', textAlign: 'center', color: '#721c24', backgroundColor: '#f8d7da', border: '1px solid #f5c6cb', borderRadius: '4px' }}>
           <h3 style={{ margin: '0 0 0.5rem 0' }}>API Error</h3>
           <p style={{ margin: 0 }}>{error}</p>
-          <button className="ui secondary button" style={{ marginTop: '1rem', cursor: 'pointer', padding: '0.5em 1em', border: '1px solid #721c24', background: '#721c24', color: '#fff', borderRadius: '4px' }} onClick={() => navigate(-1)}>Go Back</button>
+          <button type="button" className="btn btn-secondary" style={{ marginTop: '1rem' }} onClick={() => navigate(-1)}>Go Back</button>
         </div>
       </div>
     );
@@ -266,15 +284,14 @@ function Course() {
   if (!course) {
     return (
       <div className="Course">
-        <div className="ui segment" style={{ padding: '4rem', textAlign: 'center' }}>
-          <div className="ui large header">Course not found</div>
-          <button className="ui secondary button" onClick={() => navigate(-1)}>Go Back</button>
+        <div className="card" style={{ padding: '4rem', textAlign: 'center' }}>
+          <div className="large-header">Course not found</div>
+          <button type="button" className="btn btn-secondary" onClick={() => navigate(-1)}>Go Back</button>
         </div>
       </div>
     );
   }
 
-  const cum = grades?.cumulative || {};
   const subjectCode = course.subject?.code || course.subject;
 
   const filteredInstructors = instructors.filter(i => i.name.toLowerCase().includes(instructorFilter.toLowerCase()));
@@ -307,24 +324,22 @@ function Course() {
   return (
     <div className="Course">
       <div className="breadcrumb" style={{ marginBottom: '1.5rem' }}>
-        <a onClick={() => navigate('/')}>Home</a>
+        <Link to="/">Home</Link>
         <span className="divider">/</span>
-        <a onClick={() => {
-          const savedTerm = localStorage.getItem('selectedTerm');
-          const termParam = (savedTerm && savedTerm !== 'all') ? `&term=${encodeURIComponent(savedTerm)}` : '';
-          navigate(`/search?subject=${subjectCode}${termParam}`);
-        }}>{subjectCode}</a>
+        <Link to={buildSearchPath({ subject: subjectCode })}>{subjectCode}</Link>
         <span className="divider">/</span>
         <div className="active">{course.number}</div>
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1em', marginBottom: '1.5rem', flexWrap: 'wrap', fontFamily: 'Lato, "Helvetica Neue", Arial, Helvetica, sans-serif' }}>
-        <h1 style={{ margin: 0, fontSize: '28px', color: 'var(--text-primary)', fontWeight: '700' }}>
-          {course.title || course.name}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1em', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: '28px', color: 'var(--text-primary)', fontWeight: '700' }}>
+            {course.title || course.name}
+          </h1>
           <div style={{ fontWeight: 600, color: 'var(--text-secondary)', marginTop: '0.25rem', fontSize: '18px' }}>
             {subjectCode} {course.number}
           </div>
-        </h1>
+        </div>
       </div>
 
       <div className="grid">
@@ -351,7 +366,7 @@ function Course() {
               </div>
 
               <div style={{ display: 'flex', gap: '1.5rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
-                <div style={{ ...FLAT_CARD_STYLE, flex: '1 1 45%', minWidth: '400px', marginBottom: 0 }}>
+                <div style={{ ...FLAT_CARD_STYLE, flex: '1 1 45%', minWidth: 'min(100%, 400px)', marginBottom: 0 }}>
                   <h2 style={{ fontSize: '18px', fontWeight: '700', color: 'var(--text-primary)', marginBottom: '1.5rem', marginTop: 0 }}>Grade Distribution</h2>
                   <CourseChartViewer 
                     gradesData={grades} 
@@ -359,12 +374,11 @@ function Course() {
                     selectedInstructorId={selectedInstructorId} 
                   />
                 </div>
-                <div style={{ ...FLAT_CARD_STYLE, flex: '1 1 45%', minWidth: '400px', marginBottom: 0 }}>
+                <div style={{ ...FLAT_CARD_STYLE, flex: '1 1 45%', minWidth: 'min(100%, 400px)', marginBottom: 0 }}>
                   <h2 style={{ fontSize: '18px', fontWeight: '700', color: 'var(--text-primary)', marginBottom: '1.5rem', marginTop: 0 }}>GPA Trend</h2>
                   <GpaTrendChart 
                     courseOfferings={courseOfferings} 
                     selectedInstructorId={selectedInstructorId}
-                    courseAverage={cum.gpa}
                   />
                 </div>
               </div>
@@ -401,10 +415,16 @@ function Course() {
                         </tr>
                       </thead>
                       <tbody>
-                        {sortedInstructors.map((inst, idx) => (
-                          <tr key={idx} onMouseOver={(e) => e.currentTarget.style.backgroundColor = 'var(--bg-secondary)'} onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'transparent'}>
+                        {sortedInstructors.map(inst => (
+                          <tr key={inst.key} onMouseOver={(e) => { e.currentTarget.style.backgroundColor = 'var(--bg-secondary)'; }} onMouseOut={(e) => { e.currentTarget.style.backgroundColor = 'transparent'; }}>
                             <td style={TABLE_STYLES.td}>
-                              <span style={{ color: 'var(--text-primary)', fontWeight: '500' }}>{inst.name}</span>
+                              {inst.id != null ? (
+                                <Link to={`/instructors/${inst.id}`} style={{ color: 'var(--text-primary)', fontWeight: '500', textDecoration: 'none' }}>
+                                  {inst.name}
+                                </Link>
+                              ) : (
+                                <span style={{ color: 'var(--text-primary)', fontWeight: '500' }}>{inst.name}</span>
+                              )}
                             </td>
                             <td style={TABLE_STYLES.tdRight}>{inst.totalStudents.toLocaleString()}</td>
                             <td style={TABLE_STYLES.tdRight}>{inst.gpa !== null ? inst.gpa.toFixed(2) : '-'}</td>

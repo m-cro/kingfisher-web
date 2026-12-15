@@ -3,6 +3,12 @@ export const GRADE_POINTS = {
   cPlus: 2.33, c: 2, cMinus: 1.67, dPlus: 1.33, d: 1, dMinus: 0.67, f: 0,
 };
 
+export const GRADE_KEYS = Object.keys(GRADE_POINTS);
+
+export function formatGpa(value) {
+  return Number.isFinite(value) ? value.toFixed(2) : 'N/A';
+}
+
 // Combine grade counts, not section GPAs; withdrawals count toward total, not GPA.
 export function aggregateGrades(distributions) {
   const grades = { total: 0, w: 0 };

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { buildSearchPath } from '../utils/terms';
 
 function SearchBox() {
   const [searchValue, setSearchValue] = useState('');
@@ -18,9 +19,7 @@ function SearchBox() {
     if (instructorSearch) {
       navigate(query ? `/instructors?q=${encodeURIComponent(query)}` : '/instructors');
     } else if (query) {
-      const savedTerm = localStorage.getItem('selectedTerm');
-      const termParam = savedTerm && savedTerm !== 'all' ? `&term=${encodeURIComponent(savedTerm)}` : '';
-      navigate(`/search?q=${encodeURIComponent(query)}${termParam}`);
+      navigate(buildSearchPath({ q: query }));
     }
   };
 

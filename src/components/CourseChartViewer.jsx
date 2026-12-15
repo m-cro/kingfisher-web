@@ -1,9 +1,8 @@
 import React, { useMemo } from 'react';
 import ReactECharts from 'echarts-for-react';
 import useTheme from '../hooks/useTheme';
-import { gradeGpa, instructorGrades } from '../utils/gradeStats';
+import { GRADE_KEYS, formatGpa, gradeGpa, instructorGrades } from '../utils/gradeStats';
 
-const GRADE_KEYS = ['aPlus', 'a', 'aMinus', 'bPlus', 'b', 'bMinus', 'cPlus', 'c', 'cMinus', 'dPlus', 'd', 'dMinus', 'f'];
 const GRADE_LABELS = ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D', 'D-', 'F'];
 
 function toPercent(grades) {
@@ -101,10 +100,7 @@ function CourseChartViewer({ gradesData, selectedTermId, selectedInstructorId })
   const averageGrades = selectedTermId === 0 ? cumulativeGrades
     : courseOfferings.find(offering => offering.termId === selectedTermId)?.cumulative;
   const selectionGpa = gradeGpa(displayGrades);
-  const formatGpa = grades => {
-    const value = gradeGpa(grades);
-    return value === null ? 'N/A' : value.toFixed(2);
-  };
+  const formatGradeGpa = grades => formatGpa(gradeGpa(grades));
   const noDataMessage = displayGrades?.total > 0
     ? 'No letter grades available for this selection.'
     : selectedTermId !== 0 ? 'No grade data available for this semester yet.'
@@ -127,8 +123,8 @@ function CourseChartViewer({ gradesData, selectedTermId, selectedInstructorId })
       {cumulativeGrades && (
         <div className="grade-summary" aria-live="polite" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '0.5rem 1.5rem', marginTop: '1rem', color: 'var(--text-secondary)', fontSize: '0.95rem' }}>
           <span>Total Grades: <strong style={{ color: 'var(--text-primary)' }}>{(displayGrades?.total ?? 0).toLocaleString()}</strong></span>
-          <span title="Course average for the selected semester, or all semesters when none is selected">Average GPA: <strong style={{ color: '#e94b26' }}>{formatGpa(averageGrades)}</strong></span>
-          {selectedInstructorId !== 0 && <span title="Selected instructor’s GPA for this course and semester selection">Instructor GPA: <strong style={{ color: '#e94b26' }}>{formatGpa(filteredGrades)}</strong></span>}
+          <span title="Course average for the selected semester, or all semesters when none is selected">Average GPA: <strong style={{ color: '#e94b26' }}>{formatGradeGpa(averageGrades)}</strong></span>
+          {selectedInstructorId !== 0 && <span title="Selected instructor’s GPA for this course and semester selection">Instructor GPA: <strong style={{ color: '#e94b26' }}>{formatGradeGpa(filteredGrades)}</strong></span>}
         </div>
       )}
     </div>

@@ -24,7 +24,7 @@ const Pagination = ({ currentPage, totalPages, onPageChange }) => {
         style={{
           padding: '0.5rem 0.75rem',
           backgroundColor: currentPage === 1 ? 'var(--bg-secondary)' : 'var(--bg-card)',
-          color: currentPage === 1 ? 'var(--text-muted)' : 'var(--color-primary)',
+          color: currentPage === 1 ? 'var(--text-muted)' : 'var(--accent-red)',
           border: '1px solid var(--border-color)',
           borderRadius: '4px',
           cursor: currentPage === 1 ? 'not-allowed' : 'pointer'
@@ -40,7 +40,7 @@ const Pagination = ({ currentPage, totalPages, onPageChange }) => {
             style={{
               padding: '0.5rem 0.75rem',
               backgroundColor: 'var(--bg-card)',
-              color: 'var(--color-primary)',
+              color: 'var(--accent-red)',
               border: '1px solid var(--border-color)',
               borderRadius: '4px',
               cursor: 'pointer'
@@ -58,10 +58,10 @@ const Pagination = ({ currentPage, totalPages, onPageChange }) => {
           onClick={() => onPageChange(page)}
           style={{
             padding: '0.5rem 0.75rem',
-            backgroundColor: page === currentPage ? 'var(--color-primary)' : 'var(--bg-card)',
-            color: page === currentPage ? '#fff' : 'var(--color-primary)',
+            backgroundColor: page === currentPage ? 'var(--accent-red)' : 'var(--bg-card)',
+            color: page === currentPage ? '#fff' : 'var(--accent-red)',
             border: '1px solid',
-            borderColor: page === currentPage ? 'var(--color-primary)' : 'var(--border-color)',
+            borderColor: page === currentPage ? 'var(--accent-red)' : 'var(--border-color)',
             borderRadius: '4px',
             cursor: 'pointer',
             fontWeight: page === currentPage ? '600' : '400'
@@ -79,7 +79,7 @@ const Pagination = ({ currentPage, totalPages, onPageChange }) => {
             style={{
               padding: '0.5rem 0.75rem',
               backgroundColor: 'var(--bg-card)',
-              color: 'var(--color-primary)',
+              color: 'var(--accent-red)',
               border: '1px solid var(--border-color)',
               borderRadius: '4px',
               cursor: 'pointer'
@@ -96,7 +96,7 @@ const Pagination = ({ currentPage, totalPages, onPageChange }) => {
         style={{
           padding: '0.5rem 0.75rem',
           backgroundColor: currentPage === totalPages ? 'var(--bg-secondary)' : 'var(--bg-card)',
-          color: currentPage === totalPages ? 'var(--text-muted)' : 'var(--color-primary)',
+          color: currentPage === totalPages ? 'var(--text-muted)' : 'var(--accent-red)',
           border: '1px solid var(--border-color)',
           borderRadius: '4px',
           cursor: currentPage === totalPages ? 'not-allowed' : 'pointer'

@@ -2,17 +2,7 @@ import React, { useMemo } from 'react';
 import ReactECharts from 'echarts-for-react';
 import useTheme from '../hooks/useTheme';
 import { gradeGpa, instructorGrades } from '../utils/gradeStats';
-
-const SEASON_ORDER = { 'wi': 1, 'sp': 2, 'su': 3, 'fa': 4 };
-
-function sortOfferings(offerings) {
-  return [...offerings].sort((a, b) => {
-    const [yearA, seasonA] = a.yearTerm.split('-');
-    const [yearB, seasonB] = b.yearTerm.split('-');
-    if (yearA !== yearB) return parseInt(yearA) - parseInt(yearB);
-    return (SEASON_ORDER[seasonA] || 0) - (SEASON_ORDER[seasonB] || 0);
-  });
-}
+import { sortOfferingsAsc } from '../utils/terms';
 
 function calcInstructorGpa(offering, instructorId) {
   const gpa = instructorGrades([offering], instructorId)?.gpa;
@@ -24,7 +14,7 @@ function GpaTrendChart({ courseOfferings, selectedInstructorId }) {
 
   const isFiltered = selectedInstructorId && selectedInstructorId !== 0;
 
-  const sorted = useMemo(() => sortOfferings(courseOfferings), [courseOfferings]);
+  const sorted = useMemo(() => sortOfferingsAsc(courseOfferings), [courseOfferings]);
 
   const categories = sorted.map(o => o.yearTerm);
 
@@ -45,6 +35,7 @@ function GpaTrendChart({ courseOfferings, selectedInstructorId }) {
 
   const axisLabelColor = theme === 'dark' ? '#ccc' : '#666';
   const splitLineColor = theme === 'dark' ? '#444' : '#eee';
+  const instructorLineColor = theme === 'dark' ? '#60a5fa' : '#13294B';
 
   const makeAreaStyle = (colorHex, opacity) => ({
     color: {
@@ -78,9 +69,9 @@ function GpaTrendChart({ courseOfferings, selectedInstructorId }) {
       data: instructorGpaData,
       smooth: true,
       symbolSize: 8,
-      itemStyle: { color: '#13294B' },
-      lineStyle: { width: 3, color: '#13294B' },
-      areaStyle: makeAreaStyle('#13294B', 0.18),
+      itemStyle: { color: instructorLineColor },
+      lineStyle: { width: 3, color: instructorLineColor },
+      areaStyle: makeAreaStyle(instructorLineColor, 0.18),
       connectNulls: false,
     });
   } else {
@@ -104,7 +95,7 @@ function GpaTrendChart({ courseOfferings, selectedInstructorId }) {
       trigger: 'axis',
       formatter: (params) => {
         const semester = params[0]?.axisValueLabel ?? params[0]?.name ?? '';
-        const lines = params.map(p => `${p.seriesName}: ${p.value !== null ? p.value : 'N/A'}`);
+        const lines = params.map(p => `${p.seriesName}: ${p.value != null && p.value !== '-' ? p.value : 'N/A'}`);
         return [`<strong>${semester}</strong>`, ...lines].join('<br/>');
       }
     },
@@ -125,7 +116,11 @@ function GpaTrendChart({ courseOfferings, selectedInstructorId }) {
     },
     yAxis: {
       type: 'value',
-      min: (value) => Math.max(0, Math.floor(value.min * 10) / 10 || 0),
+      min: (value) => {
+        if (!Number.isFinite(value.min)) return 0;
+        const floored = Math.floor(value.min * 10) / 10;
+        return Math.max(0, Math.min(3.5, floored));
+      },
       max: 4.0,
       axisLabel: { color: axisLabelColor },
       splitLine: { lineStyle: { color: splitLineColor } }

@@ -1,25 +1,11 @@
-import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { exploreSubjects, exploreCourses, exploreInstructors } from '../api';
 import Pagination from '../components/Pagination';
+import SubjectAutocomplete from '../components/SubjectAutocomplete';
 import subjectMap from '../utils/subjectMap';
 
-function useQuery() {
-  return new URLSearchParams(useLocation().search);
-}
-
-// Build a sorted list of subject entries for autocomplete
-const SUBJECT_ENTRIES = Object.entries(subjectMap).map(([code, name]) => ({ code, name }))
-  .sort((a, b) => a.code.localeCompare(b.code));
-
-function fuzzyFilterSubjects(input) {
-  if (!input) return [];
-  const q = input.toLowerCase().trim();
-  return SUBJECT_ENTRIES.filter(({ code, name }) =>
-    code.toLowerCase().includes(q) ||
-    name.toLowerCase().includes(q)
-  ).slice(0, 10);
-}
+const VALID_TABS = new Set(['subjects', 'courses', 'instructors']);
 
 const TABLE_STYLES = {
   table: {
@@ -85,6 +71,18 @@ const SORT_SUBJECTS = [
   ...SORT_OPTIONS,
 ];
 
+const SORT_COURSES = [
+  { value: 'courseNumber-asc',   label: 'Course A→Z', column: 'courseNumber', direction: 'asc' },
+  { value: 'courseNumber-desc',  label: 'Course Z→A', column: 'courseNumber', direction: 'desc' },
+  ...SORT_OPTIONS,
+];
+
+const SORT_INSTRUCTORS = [
+  { value: 'instructorName-asc',  label: 'Instructor A→Z', column: 'instructorName', direction: 'asc' },
+  { value: 'instructorName-desc', label: 'Instructor Z→A', column: 'instructorName', direction: 'desc' },
+  ...SORT_OPTIONS,
+];
+
 // Gen Ed category ids as returned by the UIUC Course Explorer
 const GEN_ED_OPTIONS = [
   { value: 'ACP', label: 'Advanced Composition' },
@@ -98,10 +96,11 @@ const GEN_ED_OPTIONS = [
 
 function Explore() {
   const navigate = useNavigate();
-  const queryParams = useQuery();
+  const [queryParams] = useSearchParams();
 
-  const activeTab = queryParams.get('tab') || 'subjects';
-  const currentPage = parseInt(queryParams.get('page') || '1', 10);
+  const rawTab = queryParams.get('tab') || 'subjects';
+  const activeTab = VALID_TABS.has(rawTab) ? rawTab : 'subjects';
+  const currentPage = Math.max(1, Number.parseInt(queryParams.get('page'), 10) || 1);
   const sort = queryParams.get('sort') || 'totalStudents';
   const order = queryParams.get('order') || 'desc';
   const filterSubject = queryParams.get('subject') || '';
@@ -113,34 +112,8 @@ function Explore() {
   const [totalPages, setTotalPages] = useState(0);
   const [totalCount, setTotalCount] = useState(0);
 
-  // Subject autocomplete for courses/instructors filter
-  const [subjectInput, setSubjectInput] = useState(
-    filterSubject ? (subjectMap[filterSubject] ? `${filterSubject} — ${subjectMap[filterSubject]}` : filterSubject) : ''
-  );
-  const [subjectDropdownOpen, setSubjectDropdownOpen] = useState(false);
-  const subjectRef = useRef(null);
-  const subjectSuggestions = useMemo(() => fuzzyFilterSubjects(subjectInput), [subjectInput]);
-
   useEffect(() => {
-    const handler = (e) => {
-      if (subjectRef.current && !subjectRef.current.contains(e.target)) {
-        setSubjectDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, []);
-
-  // Sync subject input when URL changes externally
-  useEffect(() => {
-    if (filterSubject) {
-      setSubjectInput(subjectMap[filterSubject] ? `${filterSubject} — ${subjectMap[filterSubject]}` : filterSubject);
-    } else {
-      setSubjectInput('');
-    }
-  }, [filterSubject]);
-
-  useEffect(() => {
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
     setData([]);
@@ -158,33 +131,51 @@ function Explore() {
       activeTab === 'courses' ? exploreCourses :
       exploreInstructors;
 
-    fetcher(params)
+    fetcher(params, { signal: controller.signal })
       .then(res => {
+        if (controller.signal.aborted) return;
         setData(res.results || []);
         setTotalPages(res.totalPages || 1);
         setTotalCount(res.totalCount || 0);
       })
       .catch(err => {
+        if (controller.signal.aborted) return;
         console.error(err);
         setError('The server is currently unreachable. Please ensure the backend API is running.');
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => { controller.abort(); };
   }, [activeTab, currentPage, sort, order, filterSubject, filterGenEd]);
 
-  const buildUrl = (tab, page, col, dir, subj, genEd = filterGenEd) =>
-    `/explore?tab=${tab}&page=${page}&sort=${col}&order=${dir}${subj ? `&subject=${subj}` : ''}${genEd ? `&genEd=${genEd}` : ''}`;
+  const buildUrl = (tab, page, col, dir, subj, genEd = filterGenEd) => {
+    const params = new URLSearchParams({
+      tab,
+      page: String(page),
+      sort: col,
+      order: dir,
+    });
+    if (subj) params.set('subject', subj);
+    if (genEd) params.set('genEd', genEd);
+    return `/explore?${params.toString()}`;
+  };
+
+  const sortOptions =
+    activeTab === 'subjects' ? SORT_SUBJECTS :
+    activeTab === 'courses' ? SORT_COURSES :
+    SORT_INSTRUCTORS;
 
   const handleTabChange = (tab) => navigate(`/explore?tab=${tab}&page=1`);
   const handlePageChange = (page) => navigate(buildUrl(activeTab, page, sort, order, filterSubject));
 
   const handleSortChange = (e) => {
-    const opt = (activeTab === 'subjects' ? SORT_SUBJECTS : SORT_OPTIONS).find(o => o.value === e.target.value);
+    const opt = sortOptions.find(o => o.value === e.target.value);
     if (opt) navigate(buildUrl(activeTab, 1, opt.column, opt.direction, filterSubject));
   };
 
   const handleSubjectSelect = (code) => {
-    setSubjectInput(subjectMap[code] ? `${code} — ${subjectMap[code]}` : code);
-    setSubjectDropdownOpen(false);
     navigate(buildUrl(activeTab, 1, sort, order, code));
   };
 
@@ -193,13 +184,10 @@ function Explore() {
   };
 
   const handleSubjectClear = () => {
-    setSubjectInput('');
-    setSubjectDropdownOpen(false);
     navigate(buildUrl(activeTab, 1, sort, order, ''));
   };
 
   const currentSortValue = `${sort}-${order}`;
-  const sortOptions = activeTab === 'subjects' ? SORT_SUBJECTS : SORT_OPTIONS;
 
   const renderTh = (label, column, isRight) => {
     const isSorted = sort === column;
@@ -262,7 +250,7 @@ function Explore() {
               return (
                 <tr key={code} onMouseOver={(e) => e.currentTarget.style.backgroundColor = 'var(--bg-secondary)'} onMouseOut={(e) => e.currentTarget.style.backgroundColor = 'transparent'}>
                   <td style={TABLE_STYLES.td}>
-                    <Link to={`/search?subject=${code}`} style={TABLE_STYLES.link}>{fullName}</Link>
+                    <Link to={`/search?subject=${encodeURIComponent(code)}`} style={TABLE_STYLES.link}>{fullName}</Link>
                   </td>
                   <td style={TABLE_STYLES.tdRight}>{item.avgStudents != null ? Math.round(item.avgStudents).toLocaleString() : '-'}</td>
                   <td style={TABLE_STYLES.tdRight}>{item.totalStudents != null ? item.totalStudents.toLocaleString() : '-'}</td>
@@ -365,57 +353,14 @@ function Explore() {
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
           {/* Subject filter – only for courses and instructors tabs */}
           {(activeTab === 'courses' || activeTab === 'instructors') && (
-            <div ref={subjectRef} style={{ position: 'relative' }}>
-              <div style={{ position: 'relative' }}>
-                <input
-                  type="text"
-                  placeholder="Filter by subject..."
-                  value={subjectInput}
-                  onChange={e => {
-                    setSubjectInput(e.target.value);
-                    setSubjectDropdownOpen(true);
-                  }}
-                  onFocus={() => setSubjectDropdownOpen(true)}
-                  style={{ ...inputStyle, width: '200px', paddingRight: filterSubject ? '2rem' : '1em' }}
-                />
-                {filterSubject && (
-                  <button
-                    onClick={handleSubjectClear}
-                    style={{
-                      position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)',
-                      background: 'none', border: 'none', cursor: 'pointer', fontSize: '14px',
-                      color: 'var(--text-secondary)', lineHeight: 1, padding: '0'
-                    }}
-                    title="Clear subject filter"
-                  >✕</button>
-                )}
-              </div>
-              {subjectDropdownOpen && subjectSuggestions.length > 0 && (
-                <div style={{
-                  position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 100,
-                  background: 'var(--bg-card)', border: '1px solid var(--border-color)',
-                  borderTop: 'none', borderRadius: '0 0 4px 4px',
-                  maxHeight: '220px', overflowY: 'auto',
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.12)', minWidth: '240px'
-                }}>
-                  {subjectSuggestions.map(({ code, name }) => (
-                    <div
-                      key={code}
-                      onMouseDown={() => handleSubjectSelect(code)}
-                      style={{
-                        padding: '0.5em 1em', cursor: 'pointer', fontSize: '13px',
-                        color: 'var(--text-primary)', display: 'flex', gap: '0.5em', alignItems: 'baseline'
-                      }}
-                      onMouseOver={e => e.currentTarget.style.backgroundColor = 'var(--bg-secondary)'}
-                      onMouseOut={e => e.currentTarget.style.backgroundColor = ''}
-                    >
-                      <span style={{ fontWeight: 700, color: '#e94b26', minWidth: '45px' }}>{code}</span>
-                      <span style={{ color: 'var(--text-secondary)' }}>{name}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            <SubjectAutocomplete
+              value={filterSubject}
+              onSelect={handleSubjectSelect}
+              onClear={handleSubjectClear}
+              placeholder="Filter by subject..."
+              inputStyle={{ ...inputStyle, width: '200px' }}
+              dropdownMinWidth="240px"
+            />
           )}
 
           {/* Gen Ed filter – courses tab only */}
@@ -437,6 +382,7 @@ function Explore() {
           <select
             value={currentSortValue}
             onChange={handleSortChange}
+            aria-label="Sort results"
             style={{ ...inputStyle, cursor: 'pointer' }}
           >
             {sortOptions.map(opt => (

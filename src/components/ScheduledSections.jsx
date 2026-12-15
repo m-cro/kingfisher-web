@@ -1,16 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { getTerms, getScheduledSections, refreshCourseSections, getCourseRefreshStatus } from '../api';
 import { SECTION_DETAIL_TAGS, getSectionTags } from '../utils/sectionDetails';
-
-const SEASON_ORDER = { spring: 1, summer: 2, fall: 3, winter: 4 };
+import { getSelectedTerm, setSelectedTerm, sortTermsDesc } from '../utils/terms';
+import CohortFilterPills from './CohortFilterPills';
 
 const CARD_STYLE = {
   padding: '1.5rem',
   border: '1px solid var(--border-color)',
   borderRadius: '0.28571429rem',
   backgroundColor: 'var(--bg-card)',
-  marginBottom: '1.5rem',
-  fontFamily: 'Lato, "Helvetica Neue", Arial, Helvetica, sans-serif'
+  marginBottom: '1.5rem'
 };
 
 const TABLE = {
@@ -69,20 +68,20 @@ function formatLocation(m) {
 
 function sectionInstructors(section) {
   const names = new Map();
-  section.meetings.forEach(m => (m.instructors || []).forEach(i => names.set(i.id, i.name)));
+  (section.meetings || []).forEach(m => (m.instructors || []).forEach(i => names.set(i.id, i.name)));
   return Array.from(names.values());
 }
 
 function sectionTypes(section) {
   const types = new Map();
-  section.meetings.forEach(m => {
+  (section.meetings || []).forEach(m => {
     if (m.typeCode) types.set(m.typeCode, m.typeDescription || m.typeCode);
   });
   return types;
 }
 
 function sectionHasInPerson(section) {
-  return section.meetings.some(m => m.typeCode !== 'ONL');
+  return (section.meetings || []).some(m => m.typeCode !== 'ONL');
 }
 
 function formatLastRefreshed(lastRefreshedAt) {
@@ -102,7 +101,7 @@ function formatLastRefreshed(lastRefreshedAt) {
 export default function ScheduledSections({ courseId }) {
   const [terms, setTerms] = useState([]);
   const [selectedYearTerm, setSelectedYearTerm] = useState(() => {
-    const saved = localStorage.getItem('selectedTerm');
+    const saved = getSelectedTerm();
     return (saved && saved !== 'all') ? saved : '';
   });
   const [sections, setSections] = useState([]);
@@ -133,63 +132,83 @@ export default function ScheduledSections({ courseId }) {
 
   // Load terms and select default
   useEffect(() => {
-    getTerms()
+    const controller = new AbortController();
+    getTerms({ signal: controller.signal })
       .then(data => {
-        setTerms(data || []);
-        if (data && data.length > 0) {
-          const savedTerm = localStorage.getItem('selectedTerm');
-          const isValidSaved = savedTerm && savedTerm !== 'all' && data.some(t => t.yearTerm === savedTerm);
+        if (controller.signal.aborted) return;
+        const list = data || [];
+        setTerms(list);
+        if (list.length > 0) {
+          const savedTerm = getSelectedTerm();
+          const isValidSaved = savedTerm && savedTerm !== 'all' && list.some(t => t.yearTerm === savedTerm);
           setSelectedYearTerm(currentTerm => {
             if (isValidSaved) return savedTerm;
-            if (currentTerm && data.some(t => t.yearTerm === currentTerm)) return currentTerm;
+            if (currentTerm && list.some(t => t.yearTerm === currentTerm)) return currentTerm;
 
-            const defaultTerm = data.find(t => t.isDefault) || data[0];
+            const defaultTerm = list.find(t => t.isDefault) || list[0];
             return defaultTerm.yearTerm;
           });
+        } else {
+          setLoading(false);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setError('Could not load available terms.');
+        }
+      });
+    return () => { controller.abort(); };
   }, []);
 
   // Load sections for the selected term
   useEffect(() => {
     if (!selectedYearTerm) return;
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
-    getScheduledSections(courseId, selectedYearTerm)
+    getScheduledSections(courseId, selectedYearTerm, { signal: controller.signal })
       .then(data => {
+        if (controller.signal.aborted) return;
         setSections(data || []);
         setTypeFilters(new Set());
         setModalityFilter('all');
         setDetailFilters(new Set());
         setSearchQuery('');
       })
-      .catch(error => {
-        if (error?.response?.status === 404) {
+      .catch(err => {
+        if (controller.signal.aborted) return;
+        if (err?.response?.status === 404) {
           setSections([]);
         } else {
           setError('Could not load scheduled sections.');
         }
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
 
     // Fetch refresh status
-    getCourseRefreshStatus(courseId, selectedYearTerm)
+    getCourseRefreshStatus(courseId, selectedYearTerm, { signal: controller.signal })
       .then(status => {
+        if (controller.signal.aborted) return;
         setRefreshStatus(status);
         setTimeRemaining(status.secondsRemaining || 0);
       })
       .catch(() => {});
+
+    return () => { controller.abort(); };
   }, [courseId, selectedYearTerm]);
 
   // Cooldown countdown timer
+  const hasCooldown = timeRemaining > 0;
   useEffect(() => {
-    if (timeRemaining <= 0) return;
+    if (!hasCooldown) return;
     const timer = setInterval(() => {
       setTimeRemaining(prev => Math.max(0, prev - 1));
     }, 1000);
     return () => clearInterval(timer);
-  }, [timeRemaining]);
+  }, [hasCooldown]);
 
   const handleManualRefresh = async () => {
     if (timeRemaining > 0 || refreshing) return;
@@ -230,7 +249,7 @@ export default function ScheduledSections({ courseId }) {
 
   // Modality check (only show if mixed modalities exist)
   const hasInPerson = useMemo(() => sections.some(s => sectionHasInPerson(s)), [sections]);
-  const hasOnline = useMemo(() => sections.some(s => s.meetings.some(m => m.typeCode === 'ONL')), [sections]);
+  const hasOnline = useMemo(() => sections.some(s => (s.meetings || []).some(m => m.typeCode === 'ONL')), [sections]);
   const showModalityFilter = hasInPerson && hasOnline;
 
   // Tag helper
@@ -282,7 +301,7 @@ export default function ScheduledSections({ courseId }) {
       }
 
       // 2. Modality
-      if (modalityFilter === 'online' && !s.meetings.some(m => m.typeCode === 'ONL')) return false;
+      if (modalityFilter === 'online' && !(s.meetings || []).some(m => m.typeCode === 'ONL')) return false;
       if (modalityFilter === 'in-person' && !sectionHasInPerson(s)) return false;
 
       // 3. Detail Tag Filters (positive and negative NOT logic)
@@ -314,7 +333,7 @@ export default function ScheduledSections({ courseId }) {
         const secNum = (s.sectionNumber || '').toLowerCase();
         const crn = (s.crn || '').toLowerCase();
         const instrs = sectionInstructors(s).join(' ').toLowerCase();
-        const locs = s.meetings.map(m => `${m.buildingName || ''} ${m.roomNumber || ''}`).join(' ').toLowerCase();
+        const locs = (s.meetings || []).map(m => `${m.buildingName || ''} ${m.roomNumber || ''}`).join(' ').toLowerCase();
         const tagLabels = (sectionTagMap.get(s.id) || []).map(t => t.label.toLowerCase()).join(' ');
 
         const match = notesText.includes(q) ||
@@ -352,13 +371,7 @@ export default function ScheduledSections({ courseId }) {
 
   const hasActiveFilters = typeFilters.size > 0 || modalityFilter !== 'all' || detailFilters.size > 0 || searchQuery.trim() !== '';
 
-  const termOptions = useMemo(() => {
-    const sorted = [...terms].sort((a, b) => {
-      if (a.year !== b.year) return b.year - a.year;
-      return (SEASON_ORDER[b.season?.toLowerCase()] || 0) - (SEASON_ORDER[a.season?.toLowerCase()] || 0);
-    });
-    return sorted;
-  }, [terms]);
+  const termOptions = useMemo(() => sortTermsDesc(terms), [terms]);
 
   const cooldownMinutes = Math.ceil(timeRemaining / 60);
 
@@ -396,7 +409,7 @@ export default function ScheduledSections({ courseId }) {
             >
               {refreshing ? (
                 <>
-                  <div className="ui active mini inline loader" style={{ margin: 0 }}></div>
+                  <span className="loader loader-sm" aria-hidden="true"></span>
                   <span>Syncing...</span>
                 </>
               ) : timeRemaining > 0 ? (
@@ -418,10 +431,11 @@ export default function ScheduledSections({ courseId }) {
           {/* Semester Selector */}
           <select
             value={selectedYearTerm}
+            aria-label="Select semester"
             onChange={e => {
               const val = e.target.value;
               setSelectedYearTerm(val);
-              localStorage.setItem('selectedTerm', val);
+              setSelectedTerm(val);
             }}
             style={{
               padding: '0.45em 0.85em',
@@ -513,103 +527,26 @@ export default function ScheduledSections({ courseId }) {
               </div>
             )}
 
-            {/* Row 2: Detail & Restriction Filters with Blue Highlight + Thinner '!' NOT Button */}
+            {/* Row 2: Detail & Restriction Filters */}
             {availableDetailTags.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
-                <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-secondary)', marginRight: '0.25rem' }}>
-                  Cohorts &amp; Details:
-                </span>
-                {availableDetailTags.map(tag => {
-                  const state = getDetailTagState(tag.id);
-                  const isIncluded = state === 'include';
-                  const isExcluded = state === 'exclude';
-
-                  let bg = 'var(--bg-secondary)';
-                  let border = 'var(--border-color)';
-                  let textColor = 'var(--text-secondary)';
-                  let notBtnBg = 'var(--bg-card)'; // Same color as website/card background so not filled in
-                  let notBtnBorder = '1px solid var(--border-color)';
-                  let notBtnColor = 'var(--text-secondary)';
-
-                  if (isIncluded) {
-                    bg = '#2563eb'; // Blue highlight
-                    border = '#2563eb';
-                    textColor = '#ffffff';
-                    notBtnBg = 'var(--bg-card)'; // Website background so it doesn't look filled in
-                    notBtnBorder = '1px solid rgba(255, 255, 255, 0.4)';
-                    notBtnColor = '#2563eb';
-                  } else if (isExcluded) {
-                    bg = 'rgba(220, 38, 38, 0.08)';
-                    border = '#dc2626';
-                    textColor = '#dc2626';
-                    notBtnBg = '#dc2626'; // When it's filled in, it should be red
-                    notBtnBorder = '1px solid #dc2626';
-                    notBtnColor = '#ffffff';
-                  }
-
-                  return (
-                    <span
-                      key={tag.id}
-                      onClick={() => toggleDetailInclude(tag.id)}
-                      title={isExcluded ? `NOT ${tag.label} (excluded) - click label to include` : isIncluded ? `${tag.label} (included) - click label to remove` : `Click to include ${tag.label}`}
-                      style={{
-                        padding: '0.2em 0.7em 0.2em 0.35em',
-                        borderRadius: '999px',
-                        fontSize: '12px',
-                        fontWeight: '600',
-                        cursor: 'pointer',
-                        border: `1px solid ${border}`,
-                        backgroundColor: bg,
-                        color: textColor,
-                        userSelect: 'none',
-                        transition: 'all 0.15s ease',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.4rem'
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleDetailExclude(tag.id);
-                        }}
-                        title={isExcluded ? `Remove NOT filter for ${tag.label}` : `Exclude (NOT ${tag.label})`}
-                        style={{
-                          width: '18px',
-                          height: '18px',
-                          borderRadius: '50%',
-                          border: notBtnBorder,
-                          backgroundColor: notBtnBg,
-                          color: notBtnColor,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          fontSize: '12px',
-                          fontWeight: '400', // Thinner '!'
-                          cursor: 'pointer',
-                          padding: 0,
-                          lineHeight: 1,
-                          transition: 'all 0.15s ease'
-                        }}
-                      >
-                        !
-                      </button>
-                      <span style={{ textDecoration: isExcluded ? 'line-through' : 'none' }}>
-                        {isExcluded ? `NOT ${tag.label}` : tag.label}
-                      </span>
-                    </span>
-                  );
-                })}
-
-                {detailFilters.size > 1 && (
+              <CohortFilterPills
+                tags={availableDetailTags}
+                getTagState={getDetailTagState}
+                onToggleInclude={toggleDetailInclude}
+                onToggleExclude={toggleDetailExclude}
+                trailing={detailFilters.size > 1 ? (
                   <span style={{ fontSize: '11px', color: 'var(--text-secondary)', marginLeft: '0.25rem', userSelect: 'text' }}>
                     (combined with{' '}
                     <span
                       role="button"
                       tabIndex={0}
                       onClick={toggleDetailFilterMode}
-                      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') toggleDetailFilterMode(); }}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          toggleDetailFilterMode();
+                        }
+                      }}
                       title={`Click to switch to ${detailFilterMode === 'and' ? 'OR' : 'AND'} logic`}
                       style={{
                         color: '#2563eb',
@@ -624,10 +561,8 @@ export default function ScheduledSections({ courseId }) {
                     </span>{' '}
                     logic)
                   </span>
-                )}
-
-
-              </div>
+                ) : null}
+              />
             )}
 
 
@@ -762,17 +697,17 @@ export default function ScheduledSections({ courseId }) {
                           {secTypes.length > 0 ? secTypes.join(', ') : '—'}
                         </td>
                         <td style={TABLE.td}>
-                          {s.meetings.map((m, i) => (
+                          {(s.meetings || []).map((m, i) => (
                             <div key={i}>{formatTime(m.startTime, m.endTime)}</div>
                           ))}
                         </td>
                         <td style={TABLE.td}>
-                          {s.meetings.map((m, i) => (
+                          {(s.meetings || []).map((m, i) => (
                             <div key={i}>{formatDays(m.daysOfWeek)}</div>
                           ))}
                         </td>
                         <td style={TABLE.td}>
-                          {s.meetings.map((m, i) => (
+                          {(s.meetings || []).map((m, i) => (
                             <div key={i}>{formatLocation(m)}</div>
                           ))}
                         </td>

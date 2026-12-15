@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { buildSearchPath } from '../utils/terms';
 
 function Home() {
   const [query, setQuery] = useState('');
@@ -8,21 +9,19 @@ function Home() {
   const handleSearch = (e) => {
     if (e) e.preventDefault();
     if (query.trim()) {
-      const savedTerm = localStorage.getItem('selectedTerm');
-      const termParam = (savedTerm && savedTerm !== 'all') ? `&term=${encodeURIComponent(savedTerm)}` : '';
-      navigate(`/search?q=${encodeURIComponent(query)}${termParam}`);
+      navigate(buildSearchPath({ q: query.trim() }));
     }
   };
 
   return (
     <div className="Home" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
       <div style={{ paddingTop: '5rem', marginBottom: '4rem', width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-        <h1 className="huge-header" style={{ fontSize: '3.5rem' }}>
+        <h1 className="huge-header" style={{ fontSize: '3.5rem', marginBottom: '0.75rem' }}>
           Kingfisher
-          <div className="sub-header" style={{ marginTop: '0.75rem', fontSize: '1.25rem' }}>
-            Grade distribution visualization tool for University of Illinois Urbana-Champaign
-          </div>
         </h1>
+        <p className="sub-header" style={{ marginTop: 0, fontSize: '1.25rem' }}>
+          Grade distribution visualization tool for University of Illinois Urbana-Champaign
+        </p>
 
         <p style={{ fontSize: '1.25rem', lineHeight: '1.6', maxWidth: '750px', margin: '1.5rem 0 2.5rem' }}>
           Find grade distributions for UIUC courses, including past semesters and instructors.

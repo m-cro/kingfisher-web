@@ -11,14 +11,21 @@ export default function Instructors() {
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     setState({ loading: true, results: [], totalCount: 0, totalPages: 0 });
-    getInstructors({ query: query || undefined, page, perPage: 25 }).then(data => {
-      if (!cancelled) setState({ ...data, loading: false });
+    getInstructors({ query: query || undefined, page, perPage: 25 }, { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted) {
+        setState({
+          results: data?.results || [],
+          totalCount: data?.totalCount ?? 0,
+          totalPages: data?.totalPages ?? 0,
+          loading: false,
+        });
+      }
     }).catch(() => {
-      if (!cancelled) setState({ error: true, loading: false, results: [] });
+      if (!controller.signal.aborted) setState({ error: true, loading: false, results: [], totalCount: 0, totalPages: 0 });
     });
-    return () => { cancelled = true; };
+    return () => { controller.abort(); };
   }, [query, page, retry]);
 
   const changePage = nextPage => {
@@ -37,7 +44,7 @@ export default function Instructors() {
       </div>
       <div className="instructor-directory" aria-busy={state.loading}>
         <div className="instructor-directory-bar" aria-live="polite">
-          <span>{state.loading ? 'Finding instructors…' : state.error ? 'Search unavailable' : `${state.totalCount.toLocaleString()} instructors${query ? ` matching “${query}”` : ''}`}</span>
+          <span>{state.loading ? 'Finding instructors…' : state.error ? 'Search unavailable' : `${(state.totalCount ?? 0).toLocaleString()} instructors${query ? ` matching “${query}”` : ''}`}</span>
           {query && <Link to="/instructors">Clear search</Link>}
         </div>
         {state.loading ? <p className="instructor-message" role="status">Loading instructors…</p>
@@ -46,7 +53,7 @@ export default function Instructors() {
           : <ul className="instructor-results">
             {state.results.map(instructor => <li key={instructor.id}>
               <Link to={`/instructors/${instructor.id}`} className="instructor-result">
-                <span className="instructor-monogram" aria-hidden="true">{instructor.name.charAt(0).toUpperCase()}</span>
+                <span className="instructor-monogram" aria-hidden="true">{(instructor.name || '?').charAt(0).toUpperCase()}</span>
                 <span className="instructor-result-name">{instructor.name}</span>
                 <span className="instructor-result-action">View courses <span aria-hidden="true">↗</span></span>
               </Link>

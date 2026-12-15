@@ -1,9 +1,10 @@
 import { serve } from "bun";
-import { join } from "path";
-import { existsSync } from "fs";
+import { resolve, sep } from "path";
+import { statSync } from "fs";
 
 const PORT = process.env.PORT || 5903;
-const DIST_DIR = "./dist";
+const DIST_ROOT = resolve("./dist");
+const INDEX_HTML = resolve(DIST_ROOT, "index.html");
 const US_VISITOR_HEADER = "x-kf-us-visitor";
 const US_STATE_HEADER = "x-kf-state";
 
@@ -32,14 +33,26 @@ serve({
   async fetch(req) {
     const url = new URL(req.url);
     logUsPageView(req, url);
-    let path = url.pathname;
 
-    // Static file path
-    let filePath = join(DIST_DIR, path);
+    let decodedPath;
+    try {
+      decodedPath = decodeURIComponent(url.pathname);
+    } catch {
+      return new Response("Bad Request", { status: 400 });
+    }
 
-    // If file doesn't exist or is a directory, serve index.html (SPA)
-    if (path === "/" || !existsSync(filePath) || (await Bun.file(filePath).size) === 0) {
-      filePath = join(DIST_DIR, "index.html");
+    let filePath = INDEX_HTML;
+    if (decodedPath !== "/") {
+      const candidate = resolve(DIST_ROOT, "." + decodedPath);
+      if (candidate.startsWith(DIST_ROOT + sep)) {
+        try {
+          if (statSync(candidate).isFile()) {
+            filePath = candidate;
+          }
+        } catch {
+          // File does not exist; fall back to SPA index.html
+        }
+      }
     }
 
     return new Response(Bun.file(filePath));
